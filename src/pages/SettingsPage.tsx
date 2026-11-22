@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { SyncPanel } from '../components/SyncPanel'
 import { WebDavPanel } from '../components/WebDavPanel'
-import type { ProviderKind, QuestionType, Settings } from '../db/schema'
+import {
+  DEFAULT_UMI_OCR_ENDPOINT,
+  type ProviderKind,
+  type QuestionType,
+  type Settings,
+} from '../db/schema'
 import {
   DEFAULT_BASE_URL,
   DEFAULT_MODEL,
@@ -13,6 +18,7 @@ import {
   getReminderPermission,
   requestReminderPermission,
 } from '../services/reminder'
+import { testUmiOcr } from '../services/umiOcr'
 import { useSettings } from '../store/settings'
 import { buildLabel } from '../version'
 
@@ -54,6 +60,7 @@ export default function SettingsPage() {
     inkColor: settings.inkColor,
     inkPressure: settings.inkPressure,
     ocrEndpoint: settings.ocrEndpoint,
+    umiOcrEndpoint: settings.umiOcrEndpoint,
     webdavUrl: settings.webdavUrl,
     webdavUsername: settings.webdavUsername,
     webdavPassword: settings.webdavPassword,
@@ -63,6 +70,8 @@ export default function SettingsPage() {
   const [backupStatus, setBackupStatus] = useState<string | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const [reminderStatus, setReminderStatus] = useState<string | null>(null)
+  const [ocrStatus, setOcrStatus] = useState<string | null>(null)
+  const [ocrTesting, setOcrTesting] = useState(false)
   const importRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -82,6 +91,7 @@ export default function SettingsPage() {
       inkColor: settings.inkColor,
       inkPressure: settings.inkPressure,
       ocrEndpoint: settings.ocrEndpoint,
+      umiOcrEndpoint: settings.umiOcrEndpoint,
       webdavUrl: settings.webdavUrl,
       webdavUsername: settings.webdavUsername,
       webdavPassword: settings.webdavPassword,
@@ -124,6 +134,21 @@ export default function SettingsPage() {
       setStatus(`连接失败：${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setTesting(false)
+    }
+  }
+
+  const handleTestOcr = async () => {
+    setOcrTesting(true)
+    setOcrStatus(null)
+    try {
+      const status = await testUmiOcr(draft.umiOcrEndpoint)
+      const languages =
+        status.languages.length > 0 ? `，可用模型 ${status.languages.length} 个` : ''
+      setOcrStatus(`连接成功：${status.endpoint}${languages}`)
+    } catch (err) {
+      setOcrStatus(`连接失败：${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setOcrTesting(false)
     }
   }
 
@@ -211,6 +236,54 @@ export default function SettingsPage() {
             保存设置
           </button>
         </div>
+      </section>
+
+      {/* ── 图片识别（本地 Umi-OCR）────────────────────── */}
+      <section className="panel">
+        <h2>图片识别（Umi-OCR）</h2>
+        <p className="muted small">
+          「导入 → 图片识别录入」会把词表照片交给本机的 Umi-OCR 识别成文字，再走纯本地的
+          词表解析。Umi-OCR 开源、离线运行，图片不会离开这台电脑，也不需要 API Key。
+        </p>
+
+        <label className="field">
+          <span className="field-label">Umi-OCR 服务地址</span>
+          <input
+            value={draft.umiOcrEndpoint}
+            onChange={(event) => update('umiOcrEndpoint', event.target.value)}
+            placeholder={DEFAULT_UMI_OCR_ENDPOINT}
+            autoComplete="off"
+          />
+          <span className="field-help">
+            默认 {DEFAULT_UMI_OCR_ENDPOINT}。在 Umi-OCR 的「全局设置 → 高级」里确认 HTTP
+            服务已开启；留空则使用默认地址。手机或平板访问时，这里要填运行 Umi-OCR
+            那台电脑的局域网地址，并把 Umi-OCR 的主机设为「任何可用地址」。
+          </span>
+        </label>
+
+        <div className="row-actions">
+          <button type="button" className="btn btn-primary" onClick={handleSave}>
+            保存设置
+          </button>
+          <button
+            type="button"
+            className="btn"
+            onClick={handleTestOcr}
+            disabled={ocrTesting}
+          >
+            {ocrTesting ? '测试中…' : '测试 Umi-OCR'}
+          </button>
+        </div>
+
+        {ocrStatus && (
+          <div
+            className={`alert ${
+              ocrStatus.startsWith('连接成功') ? 'alert-ok' : 'alert-error'
+            }`}
+          >
+            {ocrStatus}
+          </div>
+        )}
       </section>
 
       {/* ── AI 设置（实验性，默认收起）────────────────── */}

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { db } from '../db/db'
+import { DEFAULT_UMI_OCR_ENDPOINT } from '../db/schema'
 import { fromBase64, readAsDataUrl, splitDataUrl } from '../lib/image'
 
 export const BACKUP_FORMAT = 'savememory-backup'
@@ -102,6 +103,8 @@ const SettingsSchema = z.object({
   inkColor: z.string().default('#e6e9ef'),
   inkPressure: z.number().default(1),
   ocrEndpoint: z.string(),
+  // The local OCR address was added later; older backups get the default.
+  umiOcrEndpoint: z.string().default(DEFAULT_UMI_OCR_ENDPOINT),
   webdavUrl: z.string().default(''),
   webdavUsername: z.string().default(''),
   webdavPassword: z.string().default(''),

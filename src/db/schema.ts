@@ -40,6 +40,9 @@ export type GradingMode = 'self' | 'ai'
  */
 export type SessionOrder = 'interleave' | 'due'
 
+/** Default address of a locally running Umi-OCR HTTP server. */
+export const DEFAULT_UMI_OCR_ENDPOINT = 'http://127.0.0.1:1224'
+
 /** A raw material (text note or, in stage 2, an image) that concepts are derived from. */
 export interface Source {
   id: string
@@ -192,6 +195,11 @@ export interface Settings {
    */
   ocrEndpoint: string
   /**
+   * Address of the local Umi-OCR HTTP service used by the image word-list
+   * importer. Empty means the default `http://127.0.0.1:1224`.
+   */
+  umiOcrEndpoint: string
+  /**
    * WebDAV address for the cloud backup, e.g. `https://dav.jianguoyun.com/dav/`.
    * Empty disables the cloud backup.
    */
@@ -222,6 +230,7 @@ export const DEFAULT_SETTINGS: Settings = {
   inkColor: '#e6e9ef',
   inkPressure: 1,
   ocrEndpoint: '',
+  umiOcrEndpoint: DEFAULT_UMI_OCR_ENDPOINT,
   webdavUrl: '',
   webdavUsername: '',
   webdavPassword: '',

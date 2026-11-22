@@ -15,6 +15,7 @@ AI 相关能力（材料自动出题、图片读图、AI 评判）作为**实验
 | 原则 | 实现方式 |
 | --- | --- |
 | **默认零 AI 依赖** | 主流程（导入词表 → 闪卡复习）完全本地，正则解析 + IndexedDB + FSRS，不发任何网络请求 |
+| **图片识别也不上云** | 词表照片交给本机 Umi-OCR 识别，文字可编辑后再导入；不需要 API Key，图片不发给第三方 |
 | 调度用 FSRS，AI 不参与排期 | `ts-fsrs`（FSRS-7）；手动导入的卡片与模型生成的卡片走**同一套**初始化与调度逻辑 |
 | 学习动作是"提取"而非"重读" | 默认只显示题面，先在脑中回忆，点「显示答案」才揭晓，四档自评 |
 | 本地优先，无需登录 | IndexedDB（Dexie）存储全部数据，包括图片与词表原文 |
@@ -58,6 +59,7 @@ savememory/
     │
     ├── services/
     │   ├── wordlist.ts         #   ★ 纯本地词表解析 + 批量建卡（默认主流程）
+    │   ├── umiOcr.ts           #   ★ 本机 Umi-OCR HTTP 客户端（图片词表 → 文字）
     │   └── ingest.ts           #   端到端管道（AI，实验性）：材料 → 概念 → 题目 → 卡片
     │
     ├── store/                  # ── 状态层（Zustand）
@@ -67,12 +69,12 @@ savememory/
     │   └── scope.ts            #   学习范围（卡片库 → 学习页交接分类）
     │
     ├── pages/                  # ── 页面
-    │   ├── IngestPage.tsx      #   导入：批量词表（默认） / AI 材料生成（折叠）
+    │   ├── IngestPage.tsx      #   导入：批量词表 / 图片识别（Umi-OCR） / AI 材料生成（折叠）
     │   ├── StudyPage.tsx       #   学习会话：经典闪卡（默认） / AI 评判（需手动开启）
     │   ├── LibraryPage.tsx     #   卡片库 / 概念 / 复习历史
     │   ├── StatsPage.tsx       #   统计：热力图 / 概览 / 未来 7 天预测
     │   ├── MemoPage.tsx        #   备忘录
-    │   └── SettingsPage.tsx    #   记忆调度（默认展开） / AI 设置（折叠） / 备份 / 关于
+    │   └── SettingsPage.tsx    #   记忆调度 / Umi-OCR / AI 设置（折叠） / 备份 / 关于
     │
     ├── components/
     │   ├── GradeButtons.tsx    #   Again / Hard / Good / Easy 四档按钮
@@ -150,6 +152,8 @@ savememory/
         ├── categories.test.ts   #   ★ 分类增删与统计测试
         ├── library.ui.test.tsx  #   ★ 卡片库分类与筛选测试
         ├── studyCategory.ui.test.tsx # ★ 按分类学习测试
+        ├── umiOcr.test.ts      #   ★ Umi-OCR 客户端与地址解析测试
+        ├── umiOcr.ui.test.tsx  #   ★ 图片识别录入与 Umi-OCR 设置测试
         └── backup.test.ts      #   导出 / 导入测试
 
 scripts/
@@ -171,7 +175,7 @@ scripts/
 | `id` | `string` | 主键 |
 | `kind` | `'text' \| 'image'` | 文字 / 图片 |
 | `title` | `string` | 标题 |
-| `text` | `string` | 提取出的纯文本；图片则是视觉模型/OCR输出 |
+| `text` | `string` | 提取出的纯文本；图片则是 Umi-OCR / 视觉模型的输出 |
 | `image` | `Blob?` | **原始图片，以 Blob 形式存进 IndexedDB**（不存 base64，省 33% 体积） |
 | `imageMimeType` | `string?` | 图片 MIME 类型 |
 | `textExtractedFromImage` | `boolean?` | 文字是否来自读图。用于重试时跳过重复读图 |
@@ -261,7 +265,8 @@ scripts/
 | `desiredRetention` / `maximumInterval` | FSRS 参数 |
 | `questionsPerConcept` | 每个概念出几道题 |
 | `gradingMode` | `'self' \| 'ai'` —— 手动自评 / AI 评判 |
-| `ocrEndpoint` | 可选的自定义 OCR 接口；留空则禁用 |
+| `umiOcrEndpoint` | **本机 Umi-OCR 服务地址**，默认 `http://127.0.0.1:1224` |
+| `ocrEndpoint` | 实验性 AI 视觉失败后的自定义 OCR 接口；留空则禁用 |
 
 ### 索引
 
@@ -372,15 +377,57 @@ I go to school every day.             ← 揭晓后，空缺内容高亮显示
 
 **数据库 Schema 一行未改。** 本地导入完全复用既有实体：
 
-| 实体 | 手动导入时的取值 |
+| 实体 | 本地导入时的取值 |
 | --- | --- |
-| `Source` | `kind: 'text'`、`generationStatus: 'done'`、`text` 保留词表原文 |
+| `Source` | 粘贴：`kind: 'text'`；图片：`kind: 'image'`，原图存进 `image`，`text` 保留词表原文 |
 | `Concept` | 每个词条一个概念，`title` / `statement` 都是这个词 |
 | `Card` | `type` 是 `'qa'`（普通词条）或 `'cloze'`（含空缺的词条），`prompt` / `answer` 就是词条的两端 |
 
 因此**手动生成的卡片与模型生成的卡片在 FSRS 眼里没有任何区别** —— 同样的
 `fsrsStability` / `fsrsDifficulty` / `fsrsState` / `dueAt` 初始化，同样的四档评分与重排逻辑。
 「导入」页在写入前会用「已识别 N 条」给出反馈，解析不了的行会被跳过并计数，不会中断整批导入。
+
+### 从图片导入（Umi-OCR，纯本地）
+
+「导入 → 图片识别录入」可以把词表照片变成卡片，识别在本机完成，**不经过云端服务，也不需要 API Key**。
+它用的是开源项目 [Umi-OCR](https://github.com/hiroi-sora/Umi-OCR) 的本地 HTTP 接口。
+
+```
+拍照 / 选图 / 粘贴截图
+  → 降采样（长边 ≤2000px）后转 base64
+  → 本机 Umi-OCR（默认 http://127.0.0.1:1224）识别
+  → 识别文字进入可编辑文本框（先检查、可修改）
+  → 与粘贴词表完全相同的 parseWordList() / importWordList()
+```
+
+准备 Umi-OCR：
+
+1. 从 [Releases](https://github.com/hiroi-sora/Umi-OCR/releases) 下载并打开 Umi-OCR。
+2. 在「全局设置 → 高级」确认「允许 HTTP 服务」已开启，端口默认 `1224`。
+3. 应用里打开「设置 → 图片识别（Umi-OCR）」，填服务地址，点「测试 Umi-OCR」；
+   成功时会显示可用识别模型的数量。
+4. 回到「导入 → 图片识别录入」，选图 → 「识别文字」→ 检查 / 修改文字 →
+   「用识别结果生成卡片」。
+
+| 情况 | 行为 |
+| --- | --- |
+| 图片去了哪里 | 只发给本机（或你填的局域网地址）的 Umi-OCR；应用本身没有后端 |
+| 原图是否保留 | 生成卡片时原图随材料存进 IndexedDB（`kind: 'image'`），以后还能对照检查 |
+| 识别有错字 | 文字框可以直接改，改成 `apple - 苹果` 这样的格式即可；预览会实时更新 |
+| 服务没启动 / 超时 | 显示可读的错误提示，图片和已识别的文字都不会丢 |
+| 图片里没有文字 | Umi-OCR 返回 `code: 101`，提示换一张更清晰的图片 |
+
+手机 / 平板使用时：
+
+- 在 Umi-OCR 里把主机切到「任何可用地址」，并放行系统防火墙的 1224 端口；
+- 应用里的地址填运行 Umi-OCR 那台电脑的**局域网 IP**，例如 `http://192.168.1.10:1224`；
+- 如果应用本身是通过 **HTTPS** 打开的（例如 GitHub Pages），浏览器可能按混合内容 /
+  Private Network Access 规则拦截对 `http://` 本机地址的请求 —— 这是浏览器安全策略，
+  不是应用出错。可以改用局域网里的 `npm run dev` 地址，或给 Umi-OCR 套一层 HTTPS 反向代理。
+
+接口细节：识别用 `POST /api/ocr`，请求体为
+`{ base64, options: { "data.format": "text" } }`，返回 `{ code, data, time }`；
+设置页的「测试 Umi-OCR」用 `GET /api/ocr/get_options`，不会上传图片。
 
 ### AI 面板（实验性，默认收起）
 
@@ -469,6 +516,10 @@ dist/assets/kaoyan-Dyve2_dU.js     225 kB (gzip 105 kB)
 > 本节描述的能力**代码完整保留**，但在当前定位下属于实验性功能：
 > 「导入」页的 AI 面板默认收起，学习页的 AI 评判需要手动点「实验性：用 AI 评判我的作答」才会启用。
 > 默认主流程不依赖下面任何一条链路。
+
+> **图片词表请优先用「导入 → 图片识别录入」**：本机 Umi-OCR 识别后走纯本地词表管道，
+> 不联网、不需要密钥。本节这条「视觉模型读图」链路是实验性替代方案，保留但不默认启用；
+> 它失败时仍会尝试 `settings.ocrEndpoint`，再不行才弹出手动补录。
 
 ### 任务 1：图片是一等输入
 
@@ -749,6 +800,9 @@ npm run preview -- --host     # http://<局域网 IP>:4173，手机/平板同 Wi
 更不会上传到服务器。如果连「别人能打开这个页面」都不想要，可以在托管平台加访问控制
 （例如 Cloudflare Access），或者只在局域网 / 隧道里运行。
 
+图片识别调用的是**你自己电脑上的 Umi-OCR**（默认 `127.0.0.1:1224`），图片不会经过托管平台；
+如果填的是局域网地址，图片也只在你自己的网络里传输。
+
 ### 贡献者：本地开发
 
 ```bash
@@ -782,7 +836,7 @@ npm run dev
 npm install
 npm run dev        # 开发服务器（监听 0.0.0.0，手机可用局域网 IP 访问）
 npm run build      # 类型检查 + 生产构建（产物在 dist/）
-npm run test       # 274 项测试（本地词表 + 内置词库 + 分类 + 按分类学习 + 填空题 + 同步 + 二维码 + 界面流程 + 备份 + 阶段 3 + 备忘录 + 手写 + 统计）
+npm run test       # 298 项测试（本地词表 + Umi-OCR + 内置词库 + 分类 + 按分类学习 + 填空题 + 同步 + 二维码 + 界面流程 + 备份 + 阶段 3 + 备忘录 + 手写 + 统计）
 npm run typecheck
 npm run lint
 npm run icons      # 重新生成 PWA 图标
@@ -815,6 +869,9 @@ http://<你的局域网 IP>:5173
    - 桌面端可以直接按 **空格** 显示答案，按 **1/2/3/4** 打分。
    - 手机端在卡片上**左滑 = 重来、右滑 = 良好**。
 6. 刷新页面：数据仍在，卡片按 FSRS 给出的日期到期。
+7. （可选）图片词表：本机打开 Umi-OCR 并允许 HTTP 服务 →
+   「导入 → 图片识别录入」选一张词表照片 → 「识别文字」→ 检查文字 → 「用识别结果生成卡片」。
+   全程不需要 API Key；识别出的文字可以手动修改。
 
 ### 验证步骤（可选的 AI 路径）
 

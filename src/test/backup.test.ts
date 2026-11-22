@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { db } from '../db/db'
 import { settingsRepo } from '../db/repo'
-import { DEFAULT_SETTINGS, type Settings } from '../db/schema'
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_UMI_OCR_ENDPOINT,
+  type Settings,
+} from '../db/schema'
 import { buildBackup, importBackup } from '../services/backup'
 import { createImageSource, createTextSource, generateForSource } from '../services/ingest'
 import { FakeProvider } from './fakeProvider'
@@ -90,6 +94,23 @@ describe('导入数据', () => {
     const restored = await settingsRepo.get()
     expect(restored.apiKey).toBe('super-secret-key')
     expect(restored.model).toBe(settings.model)
+  })
+
+  it('旧备份没有 Umi-OCR 地址时补上默认值', async () => {
+    await settingsRepo.put(settings)
+    const backup = await buildBackup()
+    const raw = JSON.parse(JSON.stringify(backup)) as {
+      settings?: Record<string, unknown>
+    }
+    delete raw.settings?.umiOcrEndpoint
+
+    const file = new File([JSON.stringify(raw)], 'old-backup.json', {
+      type: 'application/json',
+    })
+    await importBackup(file)
+
+    const restored = await settingsRepo.get()
+    expect(restored.umiOcrEndpoint).toBe(DEFAULT_UMI_OCR_ENDPOINT)
   })
 
   it('拒绝非法 JSON 并给出可读错误', async () => {

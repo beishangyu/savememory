@@ -14,6 +14,7 @@ import {
   ImageReadError,
 } from '../services/ingest'
 import { importWordList, parseWordList } from '../services/wordlist'
+import { normalizeUmiOcrEndpoint, recognizeWithUmiOcr } from '../services/umiOcr'
 import { useSettings } from '../store/settings'
 
 interface SourceSummary {
@@ -34,6 +35,16 @@ export default function IngestPage() {
   const [wordListBusy, setWordListBusy] = useState(false)
   const [wordListNotice, setWordListNotice] = useState<string | null>(null)
   const [wordListError, setWordListError] = useState<string | null>(null)
+
+  // ── 图片词表识别（本地 Umi-OCR）────────────────────────
+  const [ocrImage, setOcrImage] = useState<PreparedImage | null>(null)
+  const [ocrTitle, setOcrTitle] = useState('')
+  const [ocrCategory, setOcrCategory] = useState('')
+  const [ocrText, setOcrText] = useState('')
+  const [ocrBidirectional, setOcrBidirectional] = useState(true)
+  const [ocrBusy, setOcrBusy] = useState(false)
+  const [ocrNotice, setOcrNotice] = useState<string | null>(null)
+  const [ocrError, setOcrError] = useState<string | null>(null)
 
   // ── AI 材料生成（实验性）───────────────────────────────
   const [mode, setMode] = useState<MaterialMode>('text')
@@ -67,6 +78,35 @@ export default function IngestPage() {
   }, [])
 
   /**
+   * Shared by the pasted list and the OCR panel: parse the text, then create
+   * cards through the very same local importer.
+   */
+  const runWordListImport = async (input: {
+    text: string
+    title: string
+    category: string
+    bidirectional: boolean
+    image?: { blob: Blob; mimeType?: string }
+  }) => {
+    const parsed = parseWordList(input.text)
+    if (parsed.entries.length === 0) {
+      throw new Error(
+        '没有解析出词条。请每行写成「apple - 苹果」或「apple,苹果」这样的格式。',
+      )
+    }
+
+    const result = await importWordList(parsed.entries, {
+      bidirectional: input.bidirectional,
+      settings,
+      title: input.title,
+      rawText: input.text,
+      category: input.category,
+      image: input.image,
+    })
+    return { parsed, result }
+  }
+
+  /**
    * The whole point of the local path: paste a word list, get cards.
    * No API key, no network, no model.
    */
@@ -81,22 +121,11 @@ export default function IngestPage() {
     setWordListNotice(null)
 
     try {
-      const parsed = parseWordList(wordList)
-      if (parsed.entries.length === 0) {
-        setWordListError(
-          parsed.skipped.length > 0
-            ? `没有解析出词条。请每行写成「apple - 苹果」或「apple,苹果」这样的格式。`
-            : '没有解析出词条。请每行写成「apple - 苹果」或「apple,苹果」这样的格式。',
-        )
-        return
-      }
-
-      const result = await importWordList(parsed.entries, {
-        bidirectional,
-        settings,
+      const { parsed, result } = await runWordListImport({
+        text: wordList,
         title: wordListTitle,
-        rawText: wordList,
         category: wordListCategory,
+        bidirectional,
       })
 
       const parts = [
@@ -117,6 +146,93 @@ export default function IngestPage() {
       setWordListError(err instanceof Error ? err.message : String(err))
     } finally {
       setWordListBusy(false)
+    }
+  }
+
+  // ── 图片 → 文字（Umi-OCR）→ 与粘贴词表完全相同的导入器 ──
+
+  const handleSelectOcrImage = async (file: File) => {
+    setOcrError(null)
+    setOcrNotice(null)
+    setOcrText('')
+    try {
+      const prepared = await prepareImage(file)
+      setOcrImage(prepared)
+      setOcrTitle(file.name.replace(/\.[^.]+$/, ''))
+    } catch (err) {
+      setOcrImage(null)
+      setOcrError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleRecognizeOcr = async () => {
+    if (!ocrImage) {
+      setOcrError('请先选择一张图片')
+      return
+    }
+
+    setOcrBusy(true)
+    setOcrError(null)
+    setOcrNotice(null)
+
+    try {
+      const result = await recognizeWithUmiOcr(
+        { base64: ocrImage.base64, mimeType: ocrImage.mimeType },
+        settings.umiOcrEndpoint,
+      )
+      setOcrText(result.text)
+      const lines = result.text.split(/\r?\n/).filter((line) => line.trim()).length
+      const took =
+        result.elapsedMs === null ? '' : `（${(result.elapsedMs / 1000).toFixed(1)} 秒）`
+      setOcrNotice(`识别完成${took}，共 ${lines} 行。请检查下面的文字，确认无误后生成卡片。`)
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setOcrBusy(false)
+    }
+  }
+
+  const handleImportOcr = async () => {
+    if (!ocrText.trim()) {
+      setOcrError('识别结果还是空的，请先识别图片或手动输入文字')
+      return
+    }
+
+    setOcrBusy(true)
+    setOcrError(null)
+    setOcrNotice(null)
+
+    try {
+      const { parsed, result } = await runWordListImport({
+        text: ocrText,
+        title: ocrTitle,
+        category: ocrCategory,
+        bidirectional: ocrBidirectional,
+        image: ocrImage
+          ? { blob: ocrImage.blob, mimeType: ocrImage.mimeType }
+          : undefined,
+      })
+
+      const parts = [
+        `已生成 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`,
+      ]
+      if (ocrBidirectional) parts.push('含双向卡片')
+      if (result.clozeCount > 0) parts.push(`含 ${result.clozeCount} 张填空题`)
+      if (ocrCategory.trim()) parts.push(`分类「${ocrCategory.trim()}」`)
+      if (parsed.duplicates > 0) parts.push(`忽略 ${parsed.duplicates} 条重复`)
+      if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行无法识别已跳过`)
+      if (ocrImage) parts.push('原图已保存在这份材料里')
+      setOcrNotice(`${parts.join('，')}。`)
+
+      setOcrText('')
+      setOcrImage(null)
+      setOcrTitle('')
+      setOcrCategory('')
+      await refresh()
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setOcrBusy(false)
     }
   }
 
@@ -251,6 +367,7 @@ export default function IngestPage() {
   }
 
   const preview = parseWordList(wordList)
+  const ocrPreview = parseWordList(ocrText)
 
   return (
     <div className="page">
@@ -342,6 +459,119 @@ I [go] to school every day. - 我每天去上学。`}</pre>
 
         {wordListError && <div className="alert alert-error">{wordListError}</div>}
         {wordListNotice && <div className="alert alert-ok">{wordListNotice}</div>}
+      </section>
+
+      {/* ── 图片词表识别（本地 Umi-OCR）────────────────── */}
+      <section className="panel">
+        <h2>图片识别录入</h2>
+        <p className="muted small">
+          拍一张词表照片，用本机运行的 <strong>Umi-OCR</strong> 识别成文字，再按上面的格式生成卡片。
+          全程不联网，不需要 API Key；识别结果可以先修改再导入。
+        </p>
+        <p className="muted small">
+          还没有安装？<a
+            href="https://github.com/hiroi-sora/Umi-OCR/releases/latest"
+            target="_blank"
+            rel="noreferrer"
+          >
+            下载 Umi-OCR
+          </a>
+          （开源、离线）。安装后启动它，并在「全局设置 → 高级」里允许 HTTP 服务。
+        </p>
+
+        <ImageDropzone onImage={handleSelectOcrImage} disabled={ocrBusy} />
+
+        {ocrImage && (
+          <div className="image-preview">
+            <img src={ocrImage.dataUrl} alt="待识别的词表图片" />
+            <div className="image-preview-meta">
+              <div className="muted small">
+                {ocrImage.width > 0 ? `${ocrImage.width}×${ocrImage.height} · ` : ''}
+                {(ocrImage.size / 1024).toFixed(0)} KB
+              </div>
+              <label className="field">
+                <span className="field-label">标题（可选）</span>
+                <input
+                  value={ocrTitle}
+                  onChange={(event) => setOcrTitle(event.target.value)}
+                  placeholder="例如：四级单词书第 3 页"
+                  disabled={ocrBusy}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">分类（可选）</span>
+                <input
+                  value={ocrCategory}
+                  onChange={(event) => setOcrCategory(event.target.value)}
+                  placeholder="例如：四级、口语、易错"
+                  disabled={ocrBusy}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        <div className="row-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleRecognizeOcr}
+            disabled={ocrBusy || !ocrImage}
+          >
+            {ocrBusy ? '处理中…' : '识别文字'}
+          </button>
+          <span className="muted small">
+            Umi-OCR：{normalizeUmiOcrEndpoint(settings.umiOcrEndpoint)}
+          </span>
+        </div>
+
+        {ocrImage && (
+          <>
+            <label className="field">
+              <span className="field-label">识别出的文字（可以修改）</span>
+              <textarea
+                value={ocrText}
+                onChange={(event) => setOcrText(event.target.value)}
+                placeholder="识别结果会出现在这里，也可以直接手动输入…"
+                rows={10}
+                disabled={ocrBusy}
+              />
+            </label>
+
+            <label className="checkbox">
+              <input
+                type="checkbox"
+                checked={ocrBidirectional}
+                onChange={(event) => setOcrBidirectional(event.target.checked)}
+                disabled={ocrBusy}
+              />
+              <span>同时生成双向卡片</span>
+            </label>
+
+            {ocrText.trim() && (
+              <p className="muted small">
+                已识别 {ocrPreview.entries.length} 条
+                {ocrPreview.skipped.length > 0 &&
+                  `，${ocrPreview.skipped.length} 行待确认`}
+                {ocrPreview.duplicates > 0 && `，${ocrPreview.duplicates} 条重复`}
+              </p>
+            )}
+
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={handleImportOcr}
+                disabled={ocrBusy || !ocrText.trim()}
+              >
+                {ocrBusy ? '生成中…' : '用识别结果生成卡片'}
+              </button>
+            </div>
+          </>
+        )}
+
+        {ocrError && <div className="alert alert-error">{ocrError}</div>}
+        {ocrNotice && <div className="alert alert-ok">{ocrNotice}</div>}
       </section>
 
       <BuiltinListsPanel bidirectional={bidirectional} onImported={() => void refresh()} />

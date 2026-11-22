@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
@@ -56,6 +56,11 @@ afterEach(() => {
 })
 
 describe('图片上传界面', () => {
+  /** The experimental AI panel, which now shares the page with the OCR panel. */
+  function aiPanel(): HTMLElement {
+    return screen.getByText('高级：AI 材料生成').closest('details') as HTMLElement
+  }
+
   it('选择图片后可以识别并生成卡片', async () => {
     const user = userEvent.setup()
     render(<App />)
@@ -63,9 +68,10 @@ describe('图片上传界面', () => {
 
     // 切换到图片模式
     await user.click(screen.getByRole('button', { name: '图片' }))
-    expect(screen.getByText('拖拽图片到这里，或点击选择文件')).toBeTruthy()
+    const panel = aiPanel()
+    expect(within(panel).getByText('拖拽图片到这里，或点击选择文件')).toBeTruthy()
 
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const input = panel.querySelector('input[type="file"]') as HTMLInputElement
     const file = new File([new Uint8Array([1, 2, 3])], 'note.png', { type: 'image/png' })
     await user.upload(input, file)
 
@@ -74,7 +80,7 @@ describe('图片上传界面', () => {
       expect(screen.getByAltText('待识别的图片')).toBeTruthy()
     })
 
-    const button = screen.getByRole('button', { name: '识别图片并生成卡片' })
+    const button = within(panel).getByRole('button', { name: '识别图片并生成卡片' })
     expect((button as HTMLButtonElement).disabled).toBe(false)
 
     await user.click(button)
@@ -92,7 +98,8 @@ describe('图片上传界面', () => {
     await screen.findByRole('heading', { name: '导入' })
 
     await user.click(screen.getByRole('button', { name: '图片' }))
-    const input = document.querySelector('input[type="file"]') as HTMLInputElement
+    const panel = aiPanel()
+    const input = panel.querySelector('input[type="file"]') as HTMLInputElement
     await user.upload(
       input,
       new File([new Uint8Array([1, 2, 3])], 'note.png', { type: 'image/png' }),
@@ -102,7 +109,7 @@ describe('图片上传界面', () => {
       expect(screen.getByAltText('待识别的图片')).toBeTruthy()
     })
 
-    await user.click(screen.getByRole('button', { name: '识别图片并生成卡片' }))
+    await user.click(within(panel).getByRole('button', { name: '识别图片并生成卡片' }))
 
     // 兜底 UI 出现：提示 + 原图 + 文本框
     expect(await screen.findByText('手动补录图片文字')).toBeTruthy()

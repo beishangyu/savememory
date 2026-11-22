@@ -182,4 +182,38 @@ describe('导入词表', () => {
     expect(result.cards).toHaveLength(2)
     expect(await reviewLogsRepo.count()).toBe(0)
   })
+
+  it('来自照片的词表把原图保存在材料里', async () => {
+    const parsed = parseWordList('apple - 苹果')
+    const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+
+    const result = await importWordList(parsed.entries, {
+      bidirectional: false,
+      settings,
+      title: '单词书第 3 页',
+      rawText: 'apple - 苹果',
+      image: { blob, mimeType: 'image/png' },
+    })
+
+    const source = await sourcesRepo.get(result.source.id)
+    expect(source?.kind).toBe('image')
+    expect(source?.image).toBeInstanceOf(Blob)
+    expect(source?.image?.size).toBe(3)
+    expect(source?.imageMimeType).toBe('image/png')
+    expect(source?.textExtractedFromImage).toBe(true)
+    expect(source?.text).toBe('apple - 苹果')
+  })
+
+  it('不传图片时仍然是普通文字材料', async () => {
+    const parsed = parseWordList('apple - 苹果')
+    const result = await importWordList(parsed.entries, {
+      bidirectional: false,
+      settings,
+      rawText: 'apple - 苹果',
+    })
+
+    expect(result.source.kind).toBe('text')
+    expect(result.source.image).toBeUndefined()
+    expect(result.source.textExtractedFromImage).toBeUndefined()
+  })
 })
