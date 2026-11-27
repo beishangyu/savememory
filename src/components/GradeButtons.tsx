@@ -9,6 +9,8 @@ interface GradeButtonsProps {
   formatPreview?: (timestamp: number) => string
   /** The grade the AI suggested. Highlighted, but the user stays in control. */
   suggested?: ReviewGrade | null
+  /** Label on the suggested grade; the local checker is not an AI. */
+  suggestedLabel?: string
   /** Show the keyboard shortcut under each button. */
   showShortcuts?: boolean
 }
@@ -19,6 +21,7 @@ export function GradeButtons({
   preview,
   formatPreview,
   suggested,
+  suggestedLabel = 'AI 建议',
   showShortcuts,
 }: GradeButtonsProps) {
   return (
@@ -35,7 +38,7 @@ export function GradeButtons({
         >
           <span className="grade-label">{GRADE_LABEL[grade]}</span>
           <span className="grade-hint">{GRADE_HINT[grade]}</span>
-          {suggested === grade && <span className="grade-tag">AI 建议</span>}
+          {suggested === grade && <span className="grade-tag">{suggestedLabel}</span>}
           {preview && formatPreview && (
             <span className="grade-preview">{formatPreview(preview[grade])}</span>
           )}

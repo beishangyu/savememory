@@ -1,8 +1,6 @@
 import { useState } from 'react'
-import { sourcesRepo } from '../db/repo'
 import { BUILTIN_LISTS, type BuiltinList } from '../services/builtinLists'
 import { importWordList, parseWordList } from '../services/wordlist'
-import { uid } from '../lib/id'
 import { useSettings } from '../store/settings'
 
 interface BuiltinListsPanelProps {
@@ -38,28 +36,9 @@ export function BuiltinListsPanel({ bidirectional, onImported }: BuiltinListsPan
         throw new Error('这个词表里没有解析出词条')
       }
 
-      // 同一个词表只导入一次，避免卡片库里出现两份一样的材料。
-      const existing = (await sourcesRepo.list()).find((source) => source.title === list.title)
-      if (existing) {
-        setStatus(`「${list.title}」已经导入过了，没有重复导入。`)
-        return
-      }
-
-      if (!generateCards) {
-        // 只要词表，不要卡片：把它作为材料存进卡片库。
-        await sourcesRepo.put({
-          id: uid('src'),
-          kind: 'text',
-          title: list.title,
-          text: text.trim(),
-          createdAt: Date.now(),
-          generationStatus: 'done',
-        })
-        setStatus(`已把「${list.title}」（${parsed.entries.length} 词）存进卡片库，没有生成卡片。`)
-        onImported?.()
-        return
-      }
-
+      // An existing material with the same title is reused: the importer
+      // appends only the pairs that are not in that group yet. This keeps a
+      // repeatedly clicked built-in list idempotent instead of rejecting it.
       const result = await importWordList(parsed.entries, {
         bidirectional,
         settings,
@@ -68,9 +47,39 @@ export function BuiltinListsPanel({ bidirectional, onImported }: BuiltinListsPan
         // The list's short name is the default category, so importing 四级
         // gives a 「四级」 bucket in the library.
         category: category.trim() || list.shortName,
+        // 只要词表，不要卡片：把它作为材料存进卡片库。
+        materialOnly: !generateCards,
       })
-      const parts = [`已导入「${list.title}」：${result.cards.length} 张卡片`]
+
+      if (!generateCards) {
+        if (result.reusedSource && !result.textAppended && !result.imageAttached) {
+          setStatus(`「${result.source.title}」已经在卡片库里了，没有新增内容。`)
+        } else if (result.reusedSource) {
+          setStatus(`已把新增内容追加到「${result.source.title}」，没有生成卡片。`)
+        } else {
+          setStatus(
+            `已把「${result.source.title}」（${parsed.entries.length} 词）存进卡片库，没有生成卡片。`,
+          )
+        }
+        onImported?.()
+        return
+      }
+
+      if (result.cards.length === 0) {
+        setStatus(
+          `「${result.source.title}」里已经有这 ${parsed.entries.length} 个词条，没有重复生成卡片。`,
+        )
+        onImported?.()
+        return
+      }
+
+      const parts = [
+        result.reusedSource
+          ? `已追加到「${result.source.title}」：新增 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`
+          : `已导入「${result.source.title}」：${result.cards.length} 张卡片`,
+      ]
       if (result.clozeCount > 0) parts.push(`含 ${result.clozeCount} 张填空题`)
+      if (result.skippedExisting > 0) parts.push(`跳过 ${result.skippedExisting} 条已有词条`)
       if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行无法识别已跳过`)
       setStatus(`${parts.join('，')}。`)
       onImported?.()

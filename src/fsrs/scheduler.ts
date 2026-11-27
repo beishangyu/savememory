@@ -178,6 +178,21 @@ export async function createNewCard(
   now = new Date(),
 ): Promise<Card> {
   const scheduler = await getScheduler(options)
+  return newCardFromScheduler(scheduler, cardId, now)
+}
+
+/**
+ * The synchronous half of `createNewCard`.
+ *
+ * Bulk importers resolve the scheduler once, then create thousands of cards
+ * inside a single IndexedDB transaction. Awaiting an async helper there would
+ * let the transaction commit too early, so they use this instead.
+ */
+export function newCardFromScheduler(
+  scheduler: Scheduler,
+  cardId: string,
+  now = new Date(),
+): Card {
   const fresh: SchedulerCardOut = scheduler.newCard({ now, cardId })
 
   return {

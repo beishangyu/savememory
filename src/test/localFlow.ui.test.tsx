@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import App from '../App'
@@ -68,6 +68,34 @@ describe('零 API Key 的本地流程', () => {
     expect(await cardsRepo.count()).toBe(1)
   })
 
+  it('同名材料再次导入时追加到同一分组', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+
+    await screen.findByRole('heading', { name: '导入' })
+
+    const section = screen.getByLabelText('词表内容').closest('section')
+    if (!section) throw new Error('找不到批量词表面板')
+    const panel = within(section as HTMLElement)
+
+    await user.type(panel.getByLabelText('标题（可选）'), '我的词表')
+    await user.type(panel.getByLabelText('词表内容'), 'apple - 苹果')
+    await user.click(panel.getByRole('button', { name: '解析并生成卡片' }))
+    await screen.findByText(/已生成 2 张卡片（1 个词条）/)
+
+    // 首尾空格会被规范化，因此这次仍然是同一份材料。
+    await user.type(panel.getByLabelText('标题（可选）'), '  我的词表  ')
+    await user.type(panel.getByLabelText('词表内容'), 'banana - 香蕉')
+    await user.click(panel.getByRole('button', { name: '解析并生成卡片' }))
+
+    expect(
+      await screen.findByText(/已追加到「我的词表」：新增 2 张卡片（1 个词条）/),
+    ).toBeTruthy()
+    expect(await db.sources.count()).toBe(1)
+    expect(await db.concepts.count()).toBe(2)
+    expect(await cardsRepo.count()).toBe(4)
+  })
+
   it('导入的卡片可以直接进入学习页，并按 mode=self 记录', async () => {
     const user = userEvent.setup()
     render(<App />)
@@ -82,15 +110,19 @@ describe('零 API Key 的本地流程', () => {
     await user.click(screen.getByRole('button', { name: /学习/ }))
     await user.click(await screen.findByRole('button', { name: '开始学习' }))
 
-    // 默认是经典闪卡流程：没有输入框，只有「显示答案」。
+    // 英中词条使用听写流程：先写答案，检查后才显示参考答案。
     await screen.findByRole('heading', { level: 2 })
+    expect(screen.queryByText('参考答案')).toBeNull()
     expect(
       screen.queryByPlaceholderText('写下你记得的答案，AI 会对照参考答案给出评级…'),
     ).toBeNull()
-    expect(screen.getByRole('button', { name: '显示答案' })).toBeTruthy()
 
-    await user.click(screen.getByRole('button', { name: '显示答案' }))
+    const prompt = screen.getByRole('heading', { level: 2 }).textContent
+    const input = screen.getByRole('textbox')
+    await user.type(input, prompt === 'apple' ? '苹果' : 'apple')
+    await user.click(screen.getByRole('button', { name: '检查答案' }))
     expect(await screen.findByText('参考答案')).toBeTruthy()
+    expect(screen.getByText(/本地检查：正确/)).toBeTruthy()
 
     await user.click(screen.getByRole('button', { name: /良好/ }))
 

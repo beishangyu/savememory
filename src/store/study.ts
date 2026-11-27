@@ -5,6 +5,7 @@ import { reviewCard } from '../fsrs/scheduler'
 import { judgeAnswer, type Judgement } from '../llm/judge'
 import { providerFromSettings } from '../llm'
 import type { LLMProvider } from '../llm/types'
+import { checkLanguageAnswer, type LanguageCheckResult, type LocalVerdict } from '../services/answerCheck'
 import { blobToBase64 } from '../lib/handwriting'
 import { clozeBlanks, maskCloze } from '../lib/cloze'
 import { uid } from '../lib/id'
@@ -12,6 +13,20 @@ import { useSettings } from './settings'
 
 /** A card may be re-queued at most this many times inside one session. */
 const MAX_REQUEUES = 3
+
+/** The local verdict is a suggestion; the user still picks the final grade. */
+function gradeFromLocalVerdict(verdict: LocalVerdict): ReviewGrade | null {
+  switch (verdict) {
+    case 'correct':
+      return 'good'
+    case 'partial':
+      return 'hard'
+    case 'incorrect':
+      return 'again'
+    case 'uncertain':
+      return null
+  }
+}
 
 export interface SessionResult {
   cardId: string
@@ -50,6 +65,8 @@ interface StudyState {
   suggestedGrade: ReviewGrade | null
   /** Why AI grading failed, if it did. */
   judgeError: string | null
+  /** The local, offline judgement for a language card, if checked. */
+  localCheck: LanguageCheckResult | null
 
   /** The option the user picked for a choice / true-false card. */
   selectedOption: number | null
@@ -58,6 +75,8 @@ interface StudyState {
 
   start: (cards: Card[]) => void
   setUserAnswer: (text: string) => void
+  /** Check a language card locally. Never calls a model. */
+  checkLocally: () => void
   reveal: () => void
   /** Pick an option on a choice / true-false card (judged locally, no LLM). */
   selectOption: (optionIndex: number) => void
@@ -85,6 +104,7 @@ export const useStudy = create<StudyState>((set, get) => ({
   judgement: null,
   suggestedGrade: null,
   judgeError: null,
+  localCheck: null,
   selectedOption: null,
   attribution: null,
 
@@ -103,11 +123,46 @@ export const useStudy = create<StudyState>((set, get) => ({
       judgement: null,
       suggestedGrade: null,
       judgeError: null,
+      localCheck: null,
       selectedOption: null,
       attribution: null,
     }),
 
-  setUserAnswer: (text) => set({ userAnswer: text }),
+  setUserAnswer: (text) =>
+    set((state) => {
+      if (text === state.userAnswer) return {}
+      // Editing after a check invalidates the old verdict: the reference can
+      // stay visible, but the user has to check again for a new judgement.
+      return {
+        userAnswer: text,
+        localCheck: null,
+        judgement: null,
+        suggestedGrade: null,
+        judgeError: null,
+      }
+    }),
+
+  checkLocally: () => {
+    const state = get()
+    const card = state.queue[state.index]
+    if (!card || card.type !== 'qa' || state.busy || state.judging) return
+
+    const result = checkLanguageAnswer({
+      prompt: card.prompt,
+      reference: card.answer,
+      userAnswer: state.userAnswer,
+    })
+    if (!result) return
+
+    set({
+      localCheck: result,
+      revealed: true,
+      judgement: null,
+      suggestedGrade: gradeFromLocalVerdict(result.verdict),
+      judgeError: null,
+      error: null,
+    })
+  },
 
   reveal: () => set({ revealed: true }),
 
@@ -126,6 +181,7 @@ export const useStudy = create<StudyState>((set, get) => ({
       judgement: null,
       suggestedGrade: null,
       judgeError: null,
+      localCheck: null,
       selectedOption: null,
       attribution: null,
     }),
@@ -198,12 +254,14 @@ export const useStudy = create<StudyState>((set, get) => ({
         judgeError: null,
       })
     } catch (err) {
-      // Never let a failed judgement apply a rating. Fall back to manual grading.
+      // Never let a failed judgement apply a rating. Fall back to manual
+      // grading; if the local layer already made a suggestion, keep it.
+      const local = get().localCheck
       set({
         judging: false,
         revealed: true,
         judgement: null,
-        suggestedGrade: null,
+        suggestedGrade: local ? gradeFromLocalVerdict(local.verdict) : null,
         judgeError: `AI 评判失败，已切换为手动评分：${
           err instanceof Error ? err.message : String(err)
         }`,
@@ -232,6 +290,7 @@ export const useStudy = create<StudyState>((set, get) => ({
       judgement: null,
       suggestedGrade: null,
       judgeError: null,
+      localCheck: null,
     })
   },
 
@@ -248,13 +307,14 @@ export const useStudy = create<StudyState>((set, get) => ({
       judgement: null,
       suggestedGrade: null,
       judgeError: null,
+      localCheck: null,
     })
   },
 
   submit: async (grade) => {
     const state = get()
     const card = state.queue[state.index]
-    if (!card || state.busy) return
+    if (!card || state.busy || state.judging) return
 
     set({ busy: true, error: null })
 
@@ -319,6 +379,7 @@ export const useStudy = create<StudyState>((set, get) => ({
           userAnswer: '',
           selectedOption: null,
           busy: false,
+          localCheck: null,
         })
         return
       }
@@ -337,6 +398,7 @@ export const useStudy = create<StudyState>((set, get) => ({
         judgement: null,
         suggestedGrade: null,
         judgeError: null,
+        localCheck: null,
       })
     } catch (err) {
       set({

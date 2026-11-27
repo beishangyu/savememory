@@ -111,7 +111,9 @@ describe('填空题的学习流程', () => {
     expect(document.querySelector('.cloze-blank')).toBeNull()
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: '显示答案' }))
+    // 英中词条使用听写：先写中文释义，检查后才显示参考答案。
+    await user.type(screen.getByRole('textbox', { name: '写出中文释义' }), '苹果')
+    await user.click(screen.getByRole('button', { name: '检查答案' }))
     expect(await screen.findByText('参考答案')).toBeTruthy()
   })
 

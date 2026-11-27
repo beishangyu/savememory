@@ -18,6 +18,11 @@ import {
   tallyCardCategories,
   type CategoryTally,
 } from '../services/categories'
+import {
+  detectLanguageDirection,
+  type LanguageDirection,
+  type LocalVerdict,
+} from '../services/answerCheck'
 import { buildSessionQueue, countTopics } from '../services/session'
 import { useSettings } from '../store/settings'
 import { useScope } from '../store/scope'
@@ -28,6 +33,28 @@ const VERDICT_LABEL = {
   partial: '部分正确',
   incorrect: '错误',
 } as const
+
+const LOCAL_VERDICT_LABEL: Record<LocalVerdict, string> = {
+  correct: '正确',
+  partial: '部分正确',
+  incorrect: '错误',
+  uncertain: '无法确定',
+}
+
+const LANGUAGE_DIRECTION_LABEL: Record<LanguageDirection, string> = {
+  'en-to-zh': '英 → 中',
+  'zh-to-en': '中 → 英',
+}
+
+const LANGUAGE_INPUT_LABEL: Record<LanguageDirection, string> = {
+  'en-to-zh': '写出中文释义',
+  'zh-to-en': '写出英文单词',
+}
+
+const LANGUAGE_PLACEHOLDER: Record<LanguageDirection, string> = {
+  'en-to-zh': '写出中文释义',
+  'zh-to-en': '写出英文单词或短语',
+}
 
 export default function StudyPage() {
   const settings = useSettings((state) => state.settings)
@@ -50,10 +77,12 @@ export default function StudyPage() {
   const judgement = useStudy((state) => state.judgement)
   const suggestedGrade = useStudy((state) => state.suggestedGrade)
   const judgeError = useStudy((state) => state.judgeError)
+  const localCheck = useStudy((state) => state.localCheck)
   const selectedOption = useStudy((state) => state.selectedOption)
   const attribution = useStudy((state) => state.attribution)
   const start = useStudy((state) => state.start)
   const setUserAnswer = useStudy((state) => state.setUserAnswer)
+  const checkLocally = useStudy((state) => state.checkLocally)
   const reveal = useStudy((state) => state.reveal)
   const selectOption = useStudy((state) => state.selectOption)
   const judge = useStudy((state) => state.judge)
@@ -67,6 +96,15 @@ export default function StudyPage() {
   const started = queue.length > 0
 
   /**
+   * A cross-script question/answer card is a vocabulary card: the user types
+   * a translation, so it gets dictation instead of the classic reveal flow.
+   */
+  const languageDirection =
+    card && card.type === 'qa'
+      ? detectLanguageDirection(card.prompt, card.answer)
+      : null
+
+  /**
    * Keyboard shortcuts (Space / 1-4) and phone swipes only make sense while
    * a card is on screen — not on the start screen, the summary, or while the
    * "why did you miss it" question is up.
@@ -75,11 +113,19 @@ export default function StudyPage() {
   const handleGrade = useCallback((grade: ReviewGrade) => {
     void submit(grade)
   }, [submit])
+  /**
+   * Space must not reveal a dictation card's answer: on a language card the
+   * only way to the reference is checking a written answer.
+   */
+  const handleReveal = useCallback(() => {
+    if (languageDirection) return
+    reveal()
+  }, [languageDirection, reveal])
   const shortcuts = useStudyShortcuts({
     active: shortcutsActive,
     revealed,
     busy,
-    onReveal: reveal,
+    onReveal: handleReveal,
     onGrade: handleGrade,
   })
 
@@ -337,6 +383,8 @@ export default function StudyPage() {
    */
   const clozeHint =
     card.type === 'cloze' && !answerIsBlankContent(card.prompt, card.answer)
+  /** AI is an optional second opinion after the local check, never the default. */
+  const canUseAi = settings.gradingMode === 'ai' && settings.apiKey.trim() !== ''
 
   return (
     <div className="page">
@@ -375,7 +423,9 @@ export default function StudyPage() {
                 ? '中等'
                 : '困难'}
           </span>
-          {concept && concept.title && <span className="chip">{concept.title}</span>}
+          {concept && concept.title && !languageDirection && (
+            <span className="chip">{concept.title}</span>
+          )}
           {concept?.categories?.map((category) => (
             <span key={category} className="chip chip-category">
               {category}
@@ -439,7 +489,72 @@ export default function StudyPage() {
           </div>
         )}
 
-        {!isSelectable && !revealed && (
+        {languageDirection && (
+          <>
+            <div className="field">
+              <span className="field-label">
+                {LANGUAGE_INPUT_LABEL[languageDirection]} ·{' '}
+                {LANGUAGE_DIRECTION_LABEL[languageDirection]}
+              </span>
+              <textarea
+                value={userAnswer}
+                onChange={(event) => setUserAnswer(event.target.value)}
+                placeholder={LANGUAGE_PLACEHOLDER[languageDirection]}
+                aria-label={LANGUAGE_INPUT_LABEL[languageDirection]}
+                rows={3}
+                disabled={judging}
+              />
+            </div>
+
+            <div className="row-actions">
+              <button
+                type="button"
+                className="btn btn-primary btn-lg"
+                onClick={checkLocally}
+                disabled={judging || busy || !userAnswer.trim()}
+              >
+                {localCheck ? '重新检查' : '检查答案'}
+              </button>
+            </div>
+
+            {!localCheck && (
+              <p className="shortcut-hint">
+                先写下答案再检查；参考答案只会在检查后出现。
+              </p>
+            )}
+          </>
+        )}
+
+        {languageDirection && localCheck && (
+          <div className="judge-box">
+            <div className="judge-head">
+              <span className={`judge-verdict judge-${localCheck.verdict}`}>
+                本地检查：{LOCAL_VERDICT_LABEL[localCheck.verdict]}
+              </span>
+              <span className="muted small">不联网 · 不调用模型</span>
+            </div>
+            <p className="judge-feedback">{localCheck.reason}</p>
+            {localCheck.accepted.length > 0 && (
+              <p className="muted small">也接受：{localCheck.accepted.join('、')}</p>
+            )}
+            {canUseAi && (
+              <button
+                type="button"
+                className="btn btn-small experimental-toggle"
+                onClick={() => void judge()}
+                disabled={judging || busy}
+              >
+                {judging
+                  ? 'AI 评判中…'
+                  : judgement
+                    ? '让 AI 重新判断'
+                    : '让 AI 判断（可选）'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {!isSelectable && !languageDirection && !revealed && (
           <>
             {aiMode ? (
               <>
@@ -560,7 +675,7 @@ export default function StudyPage() {
 
         {revealed && (
           <>
-            {userAnswer.trim() && (
+            {userAnswer.trim() && !languageDirection && (
               <div className="user-answer">
                 <span className="field-label">你的答案</span>
                 <p>{userAnswer}</p>
@@ -605,10 +720,11 @@ export default function StudyPage() {
             </p>
             <GradeButtons
               onGrade={(grade) => void submit(grade)}
-              disabled={busy}
+              disabled={busy || judging}
               preview={preview}
               formatPreview={(timestamp) => `下次 ${formatRelative(timestamp)}后`}
               suggested={suggestedGrade}
+              suggestedLabel={judgement ? 'AI 建议' : '本地建议'}
               showShortcuts
             />
 

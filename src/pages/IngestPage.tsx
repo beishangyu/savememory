@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { BlobImage } from '../components/BlobImage'
 import { BuiltinListsPanel } from '../components/BuiltinListsPanel'
+import { DictionaryLookup } from '../components/DictionaryLookup'
 import { ImageDropzone } from '../components/ImageDropzone'
 import { cardsRepo, reviewLogsRepo, sourcesRepo } from '../db/repo'
 import type { Source } from '../db/schema'
@@ -128,12 +129,24 @@ export default function IngestPage() {
         bidirectional,
       })
 
-      const parts = [
-        `已生成 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`,
-      ]
-      if (bidirectional) parts.push('含双向卡片')
+      const parts: string[] = []
+      if (result.reusedSource) {
+        if (result.cards.length > 0) {
+          parts.push(
+            `已追加到「${result.source.title}」：新增 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`,
+          )
+        } else {
+          parts.push(`「${result.source.title}」里已经有这些词条，没有新增卡片`)
+        }
+      } else {
+        parts.push(`已生成 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`)
+      }
+      if (result.cards.length > 0 && bidirectional) parts.push('含双向卡片')
       if (result.clozeCount > 0) parts.push(`含 ${result.clozeCount} 张填空题`)
-      if (wordListCategory.trim()) parts.push(`分类「${wordListCategory.trim()}」`)
+      if (result.cards.length > 0 && wordListCategory.trim()) {
+        parts.push(`分类「${wordListCategory.trim()}」`)
+      }
+      if (result.skippedExisting > 0) parts.push(`跳过 ${result.skippedExisting} 条已有词条`)
       if (parsed.duplicates > 0) parts.push(`忽略 ${parsed.duplicates} 条重复`)
       if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行无法识别已跳过`)
       setWordListNotice(`${parts.join('，')}。`)
@@ -213,15 +226,28 @@ export default function IngestPage() {
           : undefined,
       })
 
-      const parts = [
-        `已生成 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`,
-      ]
-      if (ocrBidirectional) parts.push('含双向卡片')
+      const parts: string[] = []
+      if (result.reusedSource) {
+        if (result.cards.length > 0) {
+          parts.push(
+            `已追加到「${result.source.title}」：新增 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`,
+          )
+        } else {
+          parts.push(`「${result.source.title}」里已经有这些词条，没有新增卡片`)
+        }
+      } else {
+        parts.push(`已生成 ${result.cards.length} 张卡片（${result.concepts.length} 个词条）`)
+      }
+      if (result.cards.length > 0 && ocrBidirectional) parts.push('含双向卡片')
       if (result.clozeCount > 0) parts.push(`含 ${result.clozeCount} 张填空题`)
-      if (ocrCategory.trim()) parts.push(`分类「${ocrCategory.trim()}」`)
+      if (result.cards.length > 0 && ocrCategory.trim()) {
+        parts.push(`分类「${ocrCategory.trim()}」`)
+      }
+      if (result.skippedExisting > 0) parts.push(`跳过 ${result.skippedExisting} 条已有词条`)
       if (parsed.duplicates > 0) parts.push(`忽略 ${parsed.duplicates} 条重复`)
       if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行无法识别已跳过`)
-      if (ocrImage) parts.push('原图已保存在这份材料里')
+      if (result.imageAttached) parts.push('原图已保存在这份材料里')
+      else if (ocrImage && result.reusedSource) parts.push('这份材料已有原图，新图片未覆盖')
       setOcrNotice(`${parts.join('，')}。`)
 
       setOcrText('')
@@ -573,6 +599,8 @@ I [go] to school every day. - 我每天去上学。`}</pre>
         {ocrError && <div className="alert alert-error">{ocrError}</div>}
         {ocrNotice && <div className="alert alert-ok">{ocrNotice}</div>}
       </section>
+
+      <DictionaryLookup onImported={() => void refresh()} />
 
       <BuiltinListsPanel bidirectional={bidirectional} onImported={() => void refresh()} />
 

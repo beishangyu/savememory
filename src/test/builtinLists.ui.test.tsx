@@ -90,7 +90,7 @@ describe('内置词库面板', () => {
     expect(panel().getByText(/没有生成卡片/)).toBeTruthy()
   }, TIMEOUT)
 
-  it('同一个词表不会重复导入', async () => {
+  it('同一个词表再次导入会并入同一份材料，而不是重复建组', async () => {
     const user = userEvent.setup()
     render(<App />)
 
@@ -102,11 +102,16 @@ describe('内置词库面板', () => {
     await waitFor(() => {
       expect(panel().getByText(/已导入/)).toBeTruthy()
     }, WAIT)
+    const firstCards = await cardsRepo.count()
+    const firstConcepts = await db.concepts.count()
 
     await user.click(panel().getAllByRole('button', { name: '导入' })[0])
     await waitFor(() => {
-      expect(panel().getByText(/已经导入过了/)).toBeTruthy()
-    })
+      expect(panel().getByText(/没有重复生成卡片/)).toBeTruthy()
+    }, WAIT)
+    // 复用同名 Source：不新建材料，也不新建概念或卡片。
     expect(await db.sources.count()).toBe(1)
+    expect(await db.concepts.count()).toBe(firstConcepts)
+    expect(await cardsRepo.count()).toBe(firstCards)
   }, TIMEOUT)
 })
