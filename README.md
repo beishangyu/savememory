@@ -149,6 +149,7 @@ savememory/
         ├── cloze.test.ts        #   ★ 填空题标记解析与导入测试
         ├── cloze.ui.test.tsx    #   ★ 填空题学习流程测试
         ├── clozeJudge.ui.test.tsx # ★ 填空题 AI 评判不泄题测试
+        ├── answerLeak.ui.test.tsx # ★ 学习页揭晓前的标题 / 分类 / 选项不泄题测试
         ├── stats.test.ts       #   ★ 热力图分级与未来复习量预测测试
         ├── stats.ui.test.tsx   #   ★ 统计页界面测试
         ├── qrcode.test.ts      #   ★ 二维码编码器测试
@@ -365,7 +366,8 @@ I go to school every day.             ← 揭晓后，空缺内容高亮显示
 `qa` 卡片如果题面与答案分属中英文（例如 `apple → 苹果`、`苹果 → apple`），学习页会自动切换成
 **听写**：给出一个输入框，先写答案，再点「检查答案」。
 
-- **检查前不显示参考答案**，概念标题也会隐藏 —— 否则反向卡的英文标题会直接泄露答案；
+- **检查前不显示参考答案**，概念标题和分类也会隐藏 —— 否则反向卡的英文标题会直接泄露答案；
+  这条规则适用于所有题型，揭晓后再正常显示；
 - 检查是**纯本地、同步、不联网**的，实现在 `src/services/answerCheck.ts`；
 - 结论分四档：`correct` / `partial` / `incorrect` / `uncertain`；
 - `uncertain` 是一等结果：本地无法证明等价时**不会硬判错**，而是请用户对照参考答案自评；
@@ -918,7 +920,7 @@ npm run dev
 npm install
 npm run dev        # 开发服务器（监听 0.0.0.0，手机可用局域网 IP 访问）
 npm run build      # 类型检查 + 生产构建（产物在 dist/）
-npm run test       # 345 项测试（本地词表 / 同名归组 + 内置词典 + Umi-OCR + 内置词库 + 分类 + 按分类学习 + 填空题 + 英中听写 + 同步 + 二维码 + 界面流程 + 备份 + 阶段 3 + 备忘录 + 手写 + 统计）
+npm run test       # 349 项测试（本地词表 / 同名归组 + 内置词典 + Umi-OCR + 内置词库 + 分类 + 按分类学习 + 填空题 + 英中听写 + 同步 + 二维码 + 界面流程 + 备份 + 阶段 3 + 备忘录 + 手写 + 统计）
 npm run typecheck
 npm run lint
 npm run icons      # 重新生成 PWA 图标

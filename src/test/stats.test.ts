@@ -85,7 +85,9 @@ describe('热力图网格', () => {
   })
 
   it('未来的格子被标记出来', () => {
-    const now = Date.now()
+    // A fixed Sunday: on a Saturday the grid legitimately ends today and has
+    // no future cells, so using `Date.now()` here made the test flaky.
+    const now = new Date('2026-11-15T12:00:00').getTime()
     const heatmap = buildHeatmap(new Map(), now)
     const future = heatmap.filter((day) => day.future)
     expect(future.length).toBeGreaterThan(0)

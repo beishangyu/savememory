@@ -423,14 +423,21 @@ export default function StudyPage() {
                 ? '中等'
                 : '困难'}
           </span>
-          {concept && concept.title && !languageDirection && (
+          {/*
+            Concept titles and categories can contain the answer — an imported
+            word list stores the English term as the concept title, and a cloze
+            concept title is the un-blanked sentence. They stay hidden until the
+            reference is revealed so no metadata can leak it.
+          */}
+          {revealed && concept && concept.title && (
             <span className="chip">{concept.title}</span>
           )}
-          {concept?.categories?.map((category) => (
-            <span key={category} className="chip chip-category">
-              {category}
-            </span>
-          ))}
+          {revealed &&
+            concept?.categories?.map((category) => (
+              <span key={category} className="chip chip-category">
+                {category}
+              </span>
+            ))}
           {aiMode && !isSelectable && <span className="chip chip-ai">AI 评判</span>}
         </div>
 
