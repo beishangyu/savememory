@@ -128,6 +128,37 @@ describe('学习页面不会提前泄露答案', () => {
     ).toBeTruthy()
   })
 
+  it('经典问答卡在显示答案前也不会把标题当作答案露出来', async () => {
+    // Mirrors the reported screenshot: the card uses the classic reveal flow
+    // (the answer contains Chinese, so it is not a dictation card) and the
+    // concept title is the English term itself.
+    await seedCard({
+      type: 'qa',
+      prompt: '苹果',
+      answer: 'apple（苹果）',
+      title: 'apple',
+      categories: ['apple'],
+    })
+    const user = await openStudy()
+
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('苹果')
+    expect(screen.getByRole('button', { name: '显示答案' })).toBeTruthy()
+    expect(screen.queryByText('apple')).toBeNull()
+    expect(within(cardMeta()).queryByText('apple')).toBeNull()
+    expect(cardMeta().querySelector('.chip-category')).toBeNull()
+
+    await user.click(screen.getByRole('button', { name: '显示答案' }))
+
+    expect(await screen.findByText('参考答案')).toBeTruthy()
+    expect(document.querySelector('.answer-text')?.textContent).toBe('apple（苹果）')
+    expect(
+      within(cardMeta()).getByText('apple', { selector: '.chip:not(.chip-category)' }),
+    ).toBeTruthy()
+    expect(
+      within(cardMeta()).getByText('apple', { selector: '.chip-category' }),
+    ).toBeTruthy()
+  })
+
   it('填空题在揭晓前隐藏未挖空的标题和分类，遮罩保持有效', async () => {
     await seedCard({
       type: 'cloze',

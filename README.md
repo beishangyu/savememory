@@ -141,6 +141,8 @@ savememory/
         ├── stage3.test.ts      #   阶段 3 交错 / 题型 / 归因 / 提醒测试
         ├── stage3.ui.test.tsx  #   阶段 3 单选题界面测试
         ├── wordlist.test.ts    #   ★ 本地词表解析与批量建卡测试
+        ├── wordlistCompletion.test.ts # ★ 只写单词时从内置词典补全释义测试
+        ├── wordlistAutofill.ui.test.tsx # ★ 不填翻译也能导入词表的界面测试
         ├── localFlow.ui.test.tsx # ★ 零 API Key 的端到端本地流程测试
         ├── answerCheck.test.ts #   ★ 英中听写归一化 / 义项 / 同义词 / 不确定结论测试
         ├── dictation.test.ts   #   ★ 听写本地检查、编辑重检与 AI 降级测试
@@ -320,6 +322,11 @@ I [go] to school every day. - 我每天去上学。
 
 勾选「生成双向卡片」后，每个词条会生成 **英→中** 与 **中→英** 两张卡；取消勾选则只生成一张。
 输入框下方实时显示「已识别 N 条」，解析结果在写入前就能确认。
+
+**不填翻译也能导入。** 每行只写一个英文或中文单词（例如 `abandon` 或 `苹果`），应用会用
+内置的四级 / 六级 / 考研词典自动补全释义。补全只接受**精确匹配**：词典里没有的词会在导入时
+明确列出来，请你补上翻译，而不会生成释义为空的卡片。`apple -` 这种只留下分隔符的写法也按
+「只写单词」处理。
 
 ### 填空题（cloze）
 
@@ -920,7 +927,7 @@ npm run dev
 npm install
 npm run dev        # 开发服务器（监听 0.0.0.0，手机可用局域网 IP 访问）
 npm run build      # 类型检查 + 生产构建（产物在 dist/）
-npm run test       # 349 项测试（本地词表 / 同名归组 + 内置词典 + Umi-OCR + 内置词库 + 分类 + 按分类学习 + 填空题 + 英中听写 + 同步 + 二维码 + 界面流程 + 备份 + 阶段 3 + 备忘录 + 手写 + 统计）
+npm run test       # 358 项测试（本地词表 / 同名归组 + 内置词典 + Umi-OCR + 内置词库 + 分类 + 按分类学习 + 填空题 + 英中听写 + 同步 + 二维码 + 界面流程 + 备份 + 阶段 3 + 备忘录 + 手写 + 统计）
 npm run typecheck
 npm run lint
 npm run icons      # 重新生成 PWA 图标

@@ -15,6 +15,7 @@ import {
   ImageReadError,
 } from '../services/ingest'
 import { importWordList, parseWordList } from '../services/wordlist'
+import { completeWordList } from '../services/wordlistCompletion'
 import { normalizeUmiOcrEndpoint, recognizeWithUmiOcr } from '../services/umiOcr'
 import { useSettings } from '../store/settings'
 
@@ -89,10 +90,22 @@ export default function IngestPage() {
     bidirectional: boolean
     image?: { blob: Blob; mimeType?: string }
   }) => {
-    const parsed = parseWordList(input.text)
+    const parsed = await completeWordList(input.text)
     if (parsed.entries.length === 0) {
+      const missingLines = parsed.skipped
+        .slice(0, 8)
+        .map((line) => `· ${line}`)
+        .join('\n')
+      const more =
+        parsed.skipped.length > 8
+          ? `\n· …还有 ${parsed.skipped.length - 8} 行`
+          : ''
+      const missing =
+        parsed.skipped.length > 0
+          ? `\n以下内容在本地词典里找不到释义，请补上翻译后再导入：\n${missingLines}${more}`
+          : ''
       throw new Error(
-        '没有解析出词条。请每行写成「apple - 苹果」或「apple,苹果」这样的格式。',
+        `没有解析出词条。请每行写成「apple - 苹果」或「apple,苹果」这样的格式；也可以只写单词，让内置词典自动补全释义。${missing}`,
       )
     }
 
@@ -147,8 +160,11 @@ export default function IngestPage() {
         parts.push(`分类「${wordListCategory.trim()}」`)
       }
       if (result.skippedExisting > 0) parts.push(`跳过 ${result.skippedExisting} 条已有词条`)
+      if (parsed.autoFilled > 0) {
+        parts.push(`已从内置词典补全 ${parsed.autoFilled} 条释义`)
+      }
       if (parsed.duplicates > 0) parts.push(`忽略 ${parsed.duplicates} 条重复`)
-      if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行无法识别已跳过`)
+      if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行没有找到释义已跳过`)
       setWordListNotice(`${parts.join('，')}。`)
 
       setWordList('')
@@ -244,8 +260,11 @@ export default function IngestPage() {
         parts.push(`分类「${ocrCategory.trim()}」`)
       }
       if (result.skippedExisting > 0) parts.push(`跳过 ${result.skippedExisting} 条已有词条`)
+      if (parsed.autoFilled > 0) {
+        parts.push(`已从内置词典补全 ${parsed.autoFilled} 条释义`)
+      }
       if (parsed.duplicates > 0) parts.push(`忽略 ${parsed.duplicates} 条重复`)
-      if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行无法识别已跳过`)
+      if (parsed.skipped.length > 0) parts.push(`${parsed.skipped.length} 行没有找到释义已跳过`)
       if (result.imageAttached) parts.push('原图已保存在这份材料里')
       else if (ocrImage && result.reusedSource) parts.push('这份材料已有原图，新图片未覆盖')
       setOcrNotice(`${parts.join('，')}。`)
@@ -448,9 +467,13 @@ I [go] to school every day. - 我每天去上学。`}</pre>
             value={wordList}
             onChange={(event) => setWordList(event.target.value)}
             placeholder={'apple - 苹果\nbanana - 香蕉\norange,橙子'}
+            aria-label="词表内容"
             rows={10}
             disabled={wordListBusy}
           />
+          <span className="field-help">
+            只写英文或中文单词也可以：应用会用内置词典自动补全释义；词典里没有的词会在导入时列出来。
+          </span>
         </label>
 
         <label className="checkbox">
@@ -466,7 +489,8 @@ I [go] to school every day. - 我每天去上学。`}</pre>
         {wordList.trim() && (
           <p className="muted small">
             已识别 {preview.entries.length} 条
-            {preview.skipped.length > 0 && `，${preview.skipped.length} 行待确认`}
+            {preview.skipped.length > 0 &&
+              `，${preview.skipped.length} 行缺少释义（导入时自动查词）`}
             {preview.duplicates > 0 && `，${preview.duplicates} 条重复`}
           </p>
         )}
@@ -578,7 +602,7 @@ I [go] to school every day. - 我每天去上学。`}</pre>
               <p className="muted small">
                 已识别 {ocrPreview.entries.length} 条
                 {ocrPreview.skipped.length > 0 &&
-                  `，${ocrPreview.skipped.length} 行待确认`}
+                  `，${ocrPreview.skipped.length} 行缺少释义（导入时自动查词）`}
                 {ocrPreview.duplicates > 0 && `，${ocrPreview.duplicates} 条重复`}
               </p>
             )}
